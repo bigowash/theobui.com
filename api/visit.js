@@ -1,6 +1,7 @@
 // Receives the silent visitor ping from visit.js.
 // Every visit is logged (Vercel runtime logs) and stored in the private Blob
-// store; api/digest.js posts a summary to Slack 3 times a day.
+// store. The first visit of the day from an IP posts one short line to Slack;
+// api/digest.js posts the day's summary in the evening.
 
 var crypto = require('crypto');
 var put = require('@vercel/blob').put;
@@ -24,6 +25,52 @@ function parse(body) {
 
 function refHost(referrer) {
     try { return new URL(referrer).hostname.replace(/^www\./, ''); } catch (e) { return ''; }
+}
+
+var THEO_SLACK_ID = 'U09RTC8B0RW';
+var names = new Intl.DisplayNames(['en'], { type: 'region' });
+
+// Slack treats <...> as links and mentions, so escape visitor-supplied text.
+function esc(value) {
+    return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// True only the first time this visitor is seen today (Pacific day): the
+// marker blob can't be overwritten, so a repeat put throws.
+async function firstToday(visitor) {
+    var day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+    try {
+        await put('seen/' + day + '/' + visitor + '.txt', '1', {
+            access: 'private',
+            addRandomSuffix: false,
+            allowOverwrite: false,
+            ttlDays: 2
+        });
+        return true;
+    } catch (e) {
+        if (!/already exists/i.test(String(e && e.message))) console.error('[visit] seen marker failed', e);
+        return false;
+    }
+}
+
+async function alert(visit, record) {
+    var webhook = process.env.SLACK_WEBHOOK_URL;
+    if (!webhook) return;
+    var country = '';
+    try { country = visit.country ? names.of(visit.country) : ''; } catch (e) { country = visit.country; }
+    var where = [record.city, country].filter(Boolean).join(', ') || 'unknown location';
+    var text = '<@' + THEO_SLACK_ID + '> New theobui.com visitor from ' + esc(where) +
+        ' · ' + esc(record.p) + (record.r ? ' · via ' + esc(record.r) : '');
+    try {
+        var r = await fetch(webhook, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: text })
+        });
+        if (!r.ok) console.error('[visit] slack webhook failed', r.status, await r.text());
+    } catch (e) {
+        console.error('[visit] slack webhook error', e);
+    }
 }
 
 module.exports = async function handler(req, res) {
@@ -68,6 +115,8 @@ module.exports = async function handler(req, res) {
     } catch (e) {
         console.error('[visit] blob write failed', e);
     }
+
+    if (await firstToday(record.v)) await alert(visit, record);
 
     return res.status(204).end();
 };
