@@ -4,9 +4,20 @@
   "redirects": [
     {
       "source": "/:path*",
-      "has": [{ "type": "host", "value": "theobui.com" }],
+      "has": [
+        {
+          "type": "host",
+          "value": "theobui.com"
+        }
+      ],
       "destination": "https://www.theobui.com/:path*",
       "permanent": true
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/digest",
+      "schedule": "0 4,16,22 * * *"
     }
   ]
 }
