@@ -1,33 +1,23 @@
-// Posts a theobui.com visitor summary (unique visitors by country) to Slack.
-// Vercel cron calls it at the hours in vercel.json; each run covers the time
-// since the previous run. Manual check: GET /api/digest?hours=24&dry=1 with
+// Posts the day's theobui.com visitor summary (unique visitors by country) to
+// Slack. Vercel cron calls it once a day (vercel.json); it covers the last 24h. Manual check: GET /api/digest?hours=24&dry=1 with
 // the cron secret as a Bearer token returns the text without posting.
 
 var list = require('@vercel/blob').list;
 var visits = require('../lib/visits');
 
 var THEO_SLACK_ID = 'U09RTC8B0RW';
-var SLOTS_UTC = [4, 16, 22]; // keep in step with the cron in vercel.json (8am, 2pm, 8pm PT in winter)
 var names = new Intl.DisplayNames(['en'], { type: 'region' });
 
 function countryName(code) {
     try { return code ? names.of(code) : 'Unknown'; } catch (e) { return code; }
 }
 
-// Start of the window: the slot before the one we are running for.
+// The 24 hours up to the current hour (rounded, to absorb cron delay).
 function windowFor(now) {
     var end = new Date(now);
     end.setUTCMinutes(0, 0, 0);
     if (now.getUTCMinutes() >= 30) end.setUTCHours(end.getUTCHours() + 1);
-    var h = end.getUTCHours();
-    var prev = SLOTS_UTC.filter(function (s) { return s < h; }).pop();
-    var start = new Date(end);
-    if (prev === undefined) {
-        start.setUTCDate(start.getUTCDate() - 1);
-        prev = SLOTS_UTC[SLOTS_UTC.length - 1];
-    }
-    start.setUTCHours(prev);
-    return { start: start, end: end };
+    return { start: new Date(end - 24 * 3600e3), end: end };
 }
 
 function top(map, n) {
@@ -92,7 +82,7 @@ module.exports = async function handler(req, res) {
     } else {
         var fmt = function (pairs) { return pairs.map(function (p) { return esc(p[0]) + ' ' + p[1]; }).join(' · '); };
         text = [
-            '<@' + THEO_SLACK_ID + '> *theobui.com: ' + visitors.size + ' unique visitor' + (visitors.size === 1 ? '' : 's') + '* (' + inWindow.length + ' visits), ' + label,
+            '<@' + THEO_SLACK_ID + '> *theobui.com today: ' + visitors.size + ' unique visitor' + (visitors.size === 1 ? '' : 's') + '* (' + inWindow.length + ' visit' + (inWindow.length === 1 ? '' : 's') + '), ' + label,
             '*Countries:* ' + fmt(top(byCountry, 12)),
             '*Pages:* ' + fmt(top(byPage, 5)),
             '*From:* ' + fmt(top(byRef, 5))
